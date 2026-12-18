@@ -1,0 +1,31 @@
+diff --git a/queue.tf b/queue.tf
+--- a/queue.tf
++++ b/queue.tf
+@@ -1,5 +1,5 @@
+ resource "aws_sqs_queue" "orders" {
+   name                       = "orders"
+-  visibility_timeout_seconds = 180
++  visibility_timeout_seconds = aws_lambda_function.worker.timeout * 2
+   message_retention_seconds  = 345600
+ }
+diff --git a/dlq.tf b/dlq.tf
+new file mode 100644
+--- /dev/null
++++ b/dlq.tf
+@@ -0,0 +1,4 @@
++resource "aws_sqs_queue" "failed" {
++  name                      = "orders-failed"
++  message_retention_seconds = 86400
++}
+diff --git a/redrive.tf b/redrive.tf
+new file mode 100644
+--- /dev/null
++++ b/redrive.tf
+@@ -0,0 +1,7 @@
++resource "aws_sqs_queue_redrive_policy" "orders" {
++  queue_url = aws_sqs_queue.orders.id
++  redrive_policy = jsonencode({
++    deadLetterTargetArn = aws_sqs_queue.failed.arn
++    maxReceiveCount     = 5
++  })
++}

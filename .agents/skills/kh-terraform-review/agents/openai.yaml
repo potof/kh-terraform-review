@@ -1,0 +1,4 @@
+interface:
+  display_name: "Terraform レビューガイド"
+  short_description: "構成図と変更前後のコードで Terraform と AWS の設定を解説"
+  default_prompt: "$kh-terraform-review で、この Terraform 差分を私がレビューできるように、全幅の構成図と変更ごとのコード・解説を日本語の HTML にしてください。"

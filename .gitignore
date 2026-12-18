@@ -1,0 +1,14 @@
+# Local review inputs, outputs and temporary tests
+.review-test-*/
+review.diff
+review.json
+review.html
+terraform-review.html
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+*.tfvars
+*.tfvars.json
+.env
+.env.*

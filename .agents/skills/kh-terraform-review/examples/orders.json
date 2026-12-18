@@ -1,0 +1,52 @@
+{
+  "title": "注文処理に失敗したメッセージを別のキューに退避する",
+  "summary": "退避先の保持期間が1日では、退避後に必要な24時間の調査時間を確保できません。",
+  "scope": "架空の変更例 · 標準キュー · 3ファイル",
+  "verification": "コードのみ確認。plan と実環境は未確認。",
+  "diagram": [
+    {
+      "scope": "注文の処理経路と、処理に失敗した場合の退避先",
+      "nodes": [
+        {"id": "api", "kind": "client", "service": "アプリ", "name": "注文 API", "detail": "注文を受け付ける"},
+        {"id": "orders", "parent": "api", "via": "注文を送信", "kind": "queue", "service": "Amazon SQS", "name": "注文キュー", "detail": "不可視時間 180秒 → 60秒", "state": "change", "ref": "visibility"},
+        {"id": "worker", "parent": "orders", "via": "メッセージを取得", "kind": "compute", "service": "AWS Lambda", "name": "注文ワーカー", "detail": "タイムアウト 30秒"},
+        {"id": "failed", "parent": "orders", "via": "受信上限を超過", "viaState": "add", "viaRef": "policy", "kind": "queue", "service": "Amazon SQS", "name": "失敗キュー（DLQ）", "detail": "保持期間 1日", "state": "add", "ref": "retention"}
+      ]
+    }
+  ],
+  "changes": [
+    {
+      "id": "visibility",
+      "hunks": [1],
+      "title": "注文キューの不可視時間を180秒から60秒に短縮",
+      "level": "question",
+      "review": "Lambda の実行が制限されたとき、再試行の余裕が減ります。短縮する理由と、同じ注文を複数回受け取っても二重処理しない仕組みを確認します。",
+      "terraform": "3行目の `aws_lambda_function.worker.timeout` は、リソースの種類、コード上の名前、属性の順に読みます。別ファイルの `timeout = 30` を参照するので、式の値は `30 * 2 = 60` 秒です。関数の設定を変えると、この値も連動します。",
+      "aws": "不可視時間は、受信したメッセージをほかの処理から隠す時間です。60秒は関数の30秒以上という必須条件を満たします。バッチ待機が0秒の場合、AWS の推奨は関数の6倍以上、ここでは180秒です。",
+      "verify": "待機時間が0秒のままなら、倍率を `6` にした場合の plan で `visibility_timeout_seconds` が180秒を維持するか確認します。",
+      "evidence": "例の前提　worker.tf L4 で30秒、バッチ待機は0秒。\nAWS Lambda · Configuring an SQS queue\nhttps://docs.aws.amazon.com/lambda/latest/dg/services-sqs-configure.html"
+    },
+    {
+      "id": "retention",
+      "hunks": [2],
+      "title": "失敗キューの保持期間を1日に設定",
+      "level": "fix",
+      "review": "注文キューで6時間経ってから退避すると、調査できる時間は残り18時間です。退避後24時間を確保するには、元のキューの最長4日を加味して、保持期間を少なくとも5日（432000秒）にします。",
+      "terraform": "`resource` は Terraform が管理する対象の宣言です。`failed` はコードから参照する名前で、AWS 上のキュー名は `name` に書いた `orders-failed` です。3行目は秒単位のため、`24 * 60 * 60` と書いても同じ値です。",
+      "aws": "デッドレターキュー（DLQ）は、処理できなかったメッセージの退避先です。標準キューでは、退避後も最初に送信した時刻を起点に有効期限を計算します。FIFO キューの場合は退避時に起点が更新されます。",
+      "verify": "元のキューは `345600` 秒です。plan で退避先の `message_retention_seconds` が `432000` 以上になり、調査に必要な時間を確保できるか確認します。",
+      "evidence": "例の要件　退避から24時間は調査用に残す。元の保持期間は queue.tf L4。\nAmazon SQS · Understanding message retention periods for dead-letter queues\nhttps://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/sqs-dead-letter-queues.html"
+    },
+    {
+      "id": "policy",
+      "hunks": [3],
+      "title": "受信上限を5回にして退避先を指定",
+      "level": "ok",
+      "review": "ルールの設定先は注文キュー、退避先は新しい失敗キューです。図の矢印と一致し、受信上限も Lambda 向けの AWS 推奨値を満たします。",
+      "terraform": "`jsonencode` は波括弧の中の値を JSON 文字列に変換します。`5` を引用符で囲むと JSON の文字列になるので、ここでは数値で渡します。`failed.arn` の参照から Terraform は退避先への依存関係を読み取ります。",
+      "aws": "`queue_url` はルールを設定するキューの URL です。`deadLetterTargetArn` は退避先を特定する AWS の識別子です。`maxReceiveCount` は最初の受信も含めて数えます。上限5回の内訳は、初回1回と再受信4回です。",
+      "verify": "検証環境で処理に失敗するテスト注文を使い、受信を繰り返した後に `orders-failed` に届くことと、通常の注文が退避されないことを確認します。",
+      "evidence": "AWS Lambda · Configuring an SQS queue\nhttps://docs.aws.amazon.com/lambda/latest/dg/services-sqs-configure.html"
+    }
+  ]
+}
